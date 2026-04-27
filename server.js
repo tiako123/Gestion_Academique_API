@@ -1,66 +1,46 @@
 const express = require('express');
-const swaggerUi = require('swagger-ui-express');
+const sqlite3 = require('sqlite3').verbose();
+const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
+
 const app = express();
 app.use(express.json());
 
-// --- DONNÉES ---
-let etudiants = [
-    { id: 1, nom: "Anaella", note: 18, mention: "Excellent", qr_validation: "VALID-99" }
-];
+// 1. Connexion SQLite : On crée un fichier 'academie.db' sur le disque.
+// Les données ne disparaîtront plus quand tu éteins le PC.
+const db = new sqlite3.Database('./academie.db');
 
-// --- LOGIQUE INNOVANTE : Générateur de QR de Validation ---
-const genererValidation = (note) => {
-    if (note >= 10) return "QR-OK-" + Math.floor(Math.random() * 1000);
-    return "QR-ECHEC";
-};
+// Création de la table si elle n'existe pas
+db.run("CREATE TABLE IF NOT EXISTS etudiants (id INTEGER PRIMARY KEY, nom TEXT, note REAL)");
 
-// --- ROUTES ---
-app.get('/notes', (req, res) => res.json(etudiants));
+// 2. JWT SECRET : Une clé pour signer tes jetons. 
+const SECRET_KEY = "cle_secrete_etudiante";
 
-app.post('/notes', (req, res) => {
+// 3. INSCRIPTION (POST)
+app.post('/register', async (req, res) => {
     const { nom, note } = req.body;
-    const nouvelEtudiant = {
-        id: etudiants.length + 1,
-        nom,
-        note,
-        mention: note >= 10 ? "Admis" : "Ajourné",
-        qr_validation: genererValidation(note)
-    };
-    etudiants.push(nouvelEtudiant);
-    res.status(201).json(nouvelEtudiant);
+    db.run("INSERT INTO etudiants (nom, note) VALUES (?, ?)", [nom, note], function(err) {
+        if (err) return res.status(500).send("Erreur BDD");
+        res.status(201).json({ id: this.lastID, nom, note });
+    });
 });
 
-// --- SPECIFICATION OPENAPI 3 (Le Plan) ---
-const swaggerDocument = {
-    openapi: "3.0.0",
-    info: { 
-        title: "API Académique Elitiste", 
-        version: "1.0.0",
-        description: "Gestion des notes avec validation par QR Code automatique." 
-    },
-    paths: {
-        "/notes": {
-            get: { summary: "Récupérer la liste complète" },
-            post: {
-                summary: "Ajouter un étudiant",
-                requestBody: {
-                    content: { "application/json": { 
-                        schema: { type: "object", properties: { nom: {type: "string"}, note: {type: "number"} } } 
-                    } }
-                }
-            }
-        }
-    }
-};
-
-// Route pour l'interface visuelle
-app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
-
-// Route pour le fichier JSON (Pour automatiser Postman)
-app.get('/swagger.json', (req, res) => res.json(swaggerDocument));
-
-app.listen(3000, () => {
-    console.log("✅ SERVEUR OK sur le port 3000");
-    console.log("🔗 Interface Web : http://localhost:3000/docs");
-    console.log("📥 Lien Import Postman : http://localhost:3000/swagger.json");
+// 4. LOGIN (Génère le Token JWT)
+app.post('/login', (req, res) => {
+    // Ici, on donne un "badge" (token) à celui qui se connecte
+    const token = jwt.sign({ user: "admin" }, SECRET_KEY, { expiresIn: '1h' });
+    res.json({ token });
 });
+
+// 5. FONCTION GÉNÉRATEUR DE SDK (Le cœur du devoir)
+app.get('/generate-sdk', (req, res) => {
+    const jsCode = `// SDK Auto-généré\nfunction getEtudiants() { return fetch('http://localhost:3000/notes'); }`;
+    const pyCode = `# SDK Auto-généré\ndef get_etudiants(): return requests.get('http://localhost:3000/notes')`;
+    
+    res.json({ 
+        javascript: jsCode, 
+        python: pyCode 
+    });
+});
+
+app.listen(3000, () => console.log("Serveur démarré avec SQLite et JWT"));
