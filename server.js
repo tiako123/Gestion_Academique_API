@@ -1,46 +1,74 @@
 const express = require('express');
-const sqlite3 = require('sqlite3').verbose();
 const jwt = require('jsonwebtoken');
-const bcrypt = require('bcryptjs');
+const { Sequelize, DataTypes } = require('sequelize');
 
 const app = express();
+const PORT = 5000;
+const SECRET_KEY = "KEYCE_2026_SYSTEM";
+
 app.use(express.json());
 
-// 1. Connexion SQLite : On crée un fichier 'academie.db' sur le disque.
-// Les données ne disparaîtront plus quand tu éteins le PC.
-const db = new sqlite3.Database('./academie.db');
+const sequelize = new Sequelize({
+    dialect: 'sqlite',
+    storage: ':memory:',
+    logging: false
+});
 
-// Création de la table si elle n'existe pas
-db.run("CREATE TABLE IF NOT EXISTS etudiants (id INTEGER PRIMARY KEY, nom TEXT, note REAL)");
+const Etudiant = sequelize.define('Etudiant', {
+    nom: { type: DataTypes.STRING, allowNull: false },
+    note: { type: DataTypes.FLOAT, allowNull: false },
+    mention: { type: DataTypes.STRING }
+});
 
-// 2. JWT SECRET : Une clé pour signer tes jetons. 
-const SECRET_KEY = "cle_secrete_etudiante";
+sequelize.sync().then(() => console.log("[INFO] Base de donnees SQLITE (RAM) active."));
 
-// 3. INSCRIPTION (POST)
-app.post('/register', async (req, res) => {
-    const { nom, note } = req.body;
-    db.run("INSERT INTO etudiants (nom, note) VALUES (?, ?)", [nom, note], function(err) {
-        if (err) return res.status(500).send("Erreur BDD");
-        res.status(201).json({ id: this.lastID, nom, note });
+const verifierToken = (req, res, next) => {
+    const auth = req.headers['authorization'];
+    if (!auth) return res.status(401).json({ error: "Badge absent" });
+    const token = auth.split(' ')[1];
+    jwt.verify(token, SECRET_KEY, (err, decoded) => {
+        if (err) return res.status(403).json({ error: "Badge invalide" });
+        req.user = decoded;
+        next();
     });
+};
+
+const obtenirMention = (n) => {
+    if (n < 10) return "DANGER";
+    if (n < 12) return "PASSABLE";
+    if (n < 14) return "ASSEZ BIEN";
+    if (n < 16) return "BIEN";
+    return "TRES BIEN";
+};
+
+app.post('/api/v1/login', (req, res) => {
+    if (req.body.identifiant === 'admin') {
+        const token = jwt.sign({ user: 'admin' }, SECRET_KEY, { expiresIn: '1h' });
+        return res.json({ token });
+    }
+    res.status(401).json({ error: "Identifiant inconnu" });
 });
 
-// 4. LOGIN (Génère le Token JWT)
-app.post('/login', (req, res) => {
-    // Ici, on donne un "badge" (token) à celui qui se connecte
-    const token = jwt.sign({ user: "admin" }, SECRET_KEY, { expiresIn: '1h' });
-    res.json({ token });
+app.post('/api/v1/etudiants', verifierToken, async (req, res) => {
+    try {
+        const { nom, note } = req.body;
+        const mention = obtenirMention(note);
+        const etu = await Etudiant.create({ nom, note, mention });
+        res.status(201).json(etu);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
 });
 
-// 5. FONCTION GÉNÉRATEUR DE SDK (Le cœur du devoir)
-app.get('/generate-sdk', (req, res) => {
-    const jsCode = `// SDK Auto-généré\nfunction getEtudiants() { return fetch('http://localhost:3000/notes'); }`;
-    const pyCode = `# SDK Auto-généré\ndef get_etudiants(): return requests.get('http://localhost:3000/notes')`;
-    
-    res.json({ 
-        javascript: jsCode, 
-        python: pyCode 
-    });
+app.get('/api/v1/etudiants', verifierToken, async (req, res) => {
+    const liste = await Etudiant.findAll();
+    res.json(liste);
 });
 
-app.listen(3000, () => console.log("Serveur démarré avec SQLite et JWT"));
+app.post('/api/v1/billets/scan', verifierToken, (req, res) => {
+    res.json({ status: "AUTHENTIQUE", date: new Date().toISOString() });
+});
+
+app.listen(PORT, '127.0.0.1', () => {
+    console.log(`[SERVEUR] Operationnel : http://127.0.0.1:${PORT}`);
+});
